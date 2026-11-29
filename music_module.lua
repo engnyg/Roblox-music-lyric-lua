@@ -39,6 +39,12 @@ do -- MUS
         lyrics:AddToggle({ Label = "3D Lyrics", Tooltip = "The current line floats in front of the camera, glyph by glyph, and fills while it is sung", Config = M("Lyrics3D") })
         lyrics:AddSlider({ Label = "Spread Angle (deg)", Min = 0, Max = 60, Config = M("Spread") })
         lyrics:AddToggle({ Label = "Glow", Tooltip = "Brighter glow where it is being sung", Config = M("Glow") })
+        lyrics:AddToggle({ Label = "Stick To Walls", Tooltip = "The line is pasted on the wall in front of you (facing out of it; the farther the wall, the smaller it looks) instead of floating in front of the camera; with no wall in range it floats as usual", Config = M("WallMount") })
+        lyrics:AddToggle({ Label = "Neon Glow", Tooltip = "The lyrics shine like a neon sign: a white-hot core in a black outline (works without Glow; Bloom / Future lighting makes it brighter)", Config = M("NeonGlow") })
+        lyrics:AddSlider({ Label = "Neon Intensity", Min = 1, Max = 12, Step = 0.5, Config = M("NeonLevel") })
+        lyrics:AddToggle({ Label = "Lyrics Bloom", Tooltip = "A bloom of its own for the neon lyrics (with Neon Glow): only pixels brighter than the threshold glow, so the scene stays sharp; it is separate from the hub's Bloom", Config = M("LyricsBloom") })
+        lyrics:AddSlider({ Label = "Bloom Strength", Min = 0.1, Max = 3, Step = 0.1, Config = M("BloomLevel") })
+        lyrics:AddSlider({ Label = "Bloom Threshold", Min = 0.5, Max = 3, Step = 0.05, Config = M("BloomThreshold") })
         lyrics:AddToggle({ Label = "Wiggle", Tooltip = "Hand-drawn wiggle, glyph by glyph at a low rate", Config = M("Wiggle") })
         lyrics:AddToggle({ Label = "Word Pop", Tooltip = "Each glyph pops as it appears", Config = M("WordPop") })
         lyrics:AddToggle({ Label = "Rainbow", Tooltip = "The glyphs that were sung turn into a rainbow gradient", Config = M("Rainbow") })
@@ -549,6 +555,10 @@ do -- MUS
             }
         end
         local slots = { newSlot(), newSlot() }
+        local wallParams = RaycastParams.new() -- Stick To Walls: what the line is pasted on
+        wallParams.RespectCanCollide = true
+        local localPlayer = game:GetService("Players").LocalPlayer
+        local bloom = nil -- Neon Glow: a bloom of its own while the lyrics are on screen, the game may have none
         local active = 1
         local shownIndex, shownLyrics = nil, nil
 
@@ -563,6 +573,7 @@ do -- MUS
             slot.yaw = (math.random() * 2 - 1) * spread
             slot.pitch = (math.random() * 2 - 1) * spread * 0.35
             slot.pos = nil
+            slot.locked = nil
             slot.total = 0
             slot.tr.Text = ""
             if not line or line.text == "" then return end
@@ -734,6 +745,155 @@ do -- MUS
         local iPlay = islandButton("\226\150\182", "toggle", 0)               -- ▶ / ▌▌
         local iNext = islandButton("\226\150\182\226\150\182", "next", 58)    -- ▶▶
         local iButtons = { iPrev, iPlay, iNext }
+        -- the pause sign is drawn (two bars) so it is as big as the play triangle; the font draws ▌▌ much larger than ▶
+        local iPauseBars = {}
+        for i = 1, 2 do
+            iPauseBars[i] = create("Frame", {
+                BackgroundColor3 = WHITE, BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.new(0.5, (i == 1 and -3.5 or 3.5), 0.5, 0), Size = UDim2.fromOffset(4, 14),
+                Visible = false, ZIndex = 6, Parent = iPlay,
+            })
+            create("UICorner", { CornerRadius = UDim.new(0, 1.5), Parent = iPauseBars[i] })
+        end
+
+        --  Material 3 wavy progress indicator (https://m3.material.io/components/progress-indicators): the played part is a wave
+        --  that runs forward while the song plays and flattens when it is paused, then a gap, the straight remaining track and
+        --  the stop dot at its end. Made of short rounded segments laid along a sine curve.
+        local function makeWave(parent, width)
+            local THICK, AMP, LENGTH, STEP, MID = 4, 2.6, 30, 3, 8
+            local holder = create("Frame", {
+                Name = "Wave", BackgroundTransparency = 1, BorderSizePixel = 0, AnchorPoint = Vector2.new(0, 0.5),
+                Position = UDim2.fromScale(0, 0.5), Size = UDim2.fromOffset(width, MID * 2), ZIndex = 6, Visible = false, Parent = parent,
+            })
+            local segs = {}
+            for i = 1, math.ceil(width / STEP) do
+                local f = create("Frame", {
+                    BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(STEP + 1.5, THICK),
+                    ZIndex = 6, Visible = false, Parent = holder,
+                })
+                create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = f })
+                segs[i] = f
+            end
+            local track = create("Frame", { BorderSizePixel = 0, AnchorPoint = Vector2.new(0, 0.5), Size = UDim2.fromOffset(0, THICK), ZIndex = 6, Parent = holder })
+            create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = track })
+            local dot = create("Frame", { BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(THICK, THICK), ZIndex = 6, Parent = holder })
+            create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = dot })
+            local wave = { amp = 0, phase = 0, painted = -1, lastFrac = -1, lastColor = nil, lastTransparency = nil }
+            local K2 = 2 * math.pi / LENGTH
+            function wave.hide()
+                if holder.Visible then holder.Visible = false end
+            end
+            function wave.update(frac, color, trackColor, transparency, playing, dt)
+                if not holder.Visible then holder.Visible = true wave.painted = -1 end
+                wave.amp += ((playing and AMP or 0) - wave.amp) * (1 - math.exp(-dt / 0.18))
+                if playing then wave.phase = (wave.phase + dt * 4) % (2 * math.pi) end
+                local now = os.clock()
+                local moving = wave.amp > 0.05
+                local changed = frac ~= wave.lastFrac or color ~= wave.lastColor or transparency ~= wave.lastTransparency
+                if not changed and not (moving and now - wave.painted > 1 / 30) and wave.painted >= 0 then return end
+                wave.painted = now
+                wave.lastFrac, wave.lastColor, wave.lastTransparency = frac, color, transparency
+                local fillX = frac * width
+                for i, seg in segs do
+                    local x = (i - 0.5) * STEP
+                    if x <= fillX then
+                        local arg = K2 * x - wave.phase
+                        local slope = wave.amp * K2 * math.cos(arg)
+                        seg.Position = UDim2.fromOffset(x, MID + wave.amp * math.sin(arg))
+                        seg.Size = UDim2.fromOffset(STEP * math.sqrt(1 + slope * slope) + 1.5, THICK)
+                        seg.Rotation = math.deg(math.atan(slope))
+                        seg.BackgroundColor3 = color
+                        seg.BackgroundTransparency = transparency
+                        if not seg.Visible then seg.Visible = true end
+                    elseif seg.Visible then
+                        seg.Visible = false
+                    end
+                end
+                local from, to = fillX + 6, width - THICK - 3
+                if to - from > 2 then
+                    track.Position = UDim2.fromOffset(from, MID)
+                    track.Size = UDim2.fromOffset(to - from, THICK)
+                    track.BackgroundColor3 = trackColor
+                    track.BackgroundTransparency = transparency
+                    track.Visible = true
+                else
+                    track.Visible = false
+                end
+                dot.Position = UDim2.fromOffset(width - THICK / 2, MID)
+                dot.BackgroundColor3 = color
+                dot.BackgroundTransparency = transparency
+                dot.Visible = frac < 0.985
+            end
+            return wave
+        end
+        local m3Wave = false
+        local cardWave = makeWave(barBack, W - TX - 10)
+        local islandWave = makeWave(iBarBack, ISL_W - 28)
+
+        --  Material 3: with the Material 3 style the card and the island wear the menu's theme (colours, rounded shapes, font)
+        local m3Corner = 0
+        local rootCorner = root:FindFirstChildOfClass("UICorner")
+        local ISLAND_BG = Color3.fromRGB(10, 10, 14)
+        local current = { WHITE, GREY, BG, LINE, ISLAND_BG }
+        local DEFAULTS = { WHITE, GREY, BG, LINE, ISLAND_BG }
+        local function skin()
+            local p = K.M3HudSkin ~= nil and K.M3HudSkin.palette() or nil
+            local new = DEFAULTS
+            if p ~= nil then new = { p.Text, p.Muted, p.Bg, p.Line, p.Bg } end
+            local function map(c)
+                for i = 1, 5 do
+                    if current[i] == c then return new[i] end
+                end
+                return c
+            end
+            WHITE, GREY, BG, LINE = new[1], new[2], new[3], new[4]
+            root.BackgroundColor3 = BG
+            root.BackgroundTransparency = p ~= nil and 0.04 or 0.12
+            islandFrame.BackgroundColor3 = new[5]
+            m3Corner = p ~= nil and 6 or 0
+            m3Wave = p ~= nil
+            barBack.BackgroundTransparency = m3Wave and 1 or 0
+            barFill.BackgroundTransparency = m3Wave and 1 or 0
+            if not m3Wave then
+                cardWave.hide()
+                islandWave.hide()
+            end
+            if rootCorner ~= nil then rootCorner.CornerRadius = UDim.new(0, p ~= nil and p.Radius or 4) end
+            for _, container in { root, islandFrame } do
+                for _, d in container:GetDescendants() do
+                    if d:IsA("TextLabel") or d:IsA("TextButton") then
+                        if d:GetAttribute("m3b") == nil then d:SetAttribute("m3b", d.Font == Enum.Font.GothamBold) end
+                        d.TextColor3 = map(d.TextColor3)
+                        if d:IsA("TextLabel") then d.TextStrokeTransparency = p ~= nil and 1 or 0.7 end
+                        if p ~= nil and p.Face ~= nil then
+                            d.FontFace = d:GetAttribute("m3b") and p.Bold or p.Face
+                        else
+                            d.Font = d:GetAttribute("m3b") and FONT_BOLD or FONT
+                        end
+                        if d:IsA("TextButton") then d.BackgroundColor3 = map(d.BackgroundColor3) end
+                    elseif d:IsA("UICorner") then
+                        if d:GetAttribute("m3r") == nil then d:SetAttribute("m3r", d.CornerRadius.Offset) end
+                        local r = d:GetAttribute("m3r")
+                        if p == nil then
+                            d.CornerRadius = UDim.new(0, r)
+                        elseif d.CornerRadius.Scale == 0 and r > 3 and r < 15 then
+                            d.CornerRadius = UDim.new(0, p.Radius)
+                        end
+                    elseif d:IsA("UIStroke") then
+                        d.Color = map(d.Color)
+                    elseif d:IsA("Frame") or d:IsA("ImageLabel") then
+                        if d.BackgroundTransparency < 1 then d.BackgroundColor3 = map(d.BackgroundColor3) end
+                    end
+                end
+            end
+            for _, container in { root, islandFrame } do
+                for _, d in container:GetChildren() do
+                    if d:IsA("UIStroke") then d.Color = LINE end
+                end
+            end
+            current = new
+        end
+        if K.M3HudSkin ~= nil then K.M3HudSkin.register(skin) end
 
         local islandOpen, expandUntil, lastKey, lastPaused = 0, 0, "", true
         local function lerp(a, b, t) return a + (b - a) * t end
@@ -758,7 +918,7 @@ do -- MUS
             put(islandScale, "Scale", (s.Scale or 100) / 100)   -- the "HUD Scale" slider sizes the island too
             put(islandFrame, "Position", UDim2.new(0.5, 0, 0, s.IslandY or 10))
             islandFrame.Size = UDim2.fromOffset(lerp(PILL_W, ISL_W, e), lerp(PILL_H, ISL_H, e))
-            islandCorner.CornerRadius = UDim.new(0, lerp(19, 24, e))
+            islandCorner.CornerRadius = UDim.new(0, lerp(19, 24, e) + m3Corner)
             local coverSize = lerp(28, 56, e)
             iCover.Position = UDim2.fromOffset(lerp(5, 14, e), lerp(5, 14, e))
             iCover.Size = UDim2.fromOffset(coverSize, coverSize)
@@ -794,24 +954,36 @@ do -- MUS
             local fraction = state.duration > 0 and math.clamp(pos / (state.duration * 1000), 0, 1) or 0
             iBarBack.Position = UDim2.fromOffset(14, 106)
             iBarBack.Size = UDim2.fromOffset(ISL_W - 28, 3)
-            iBarBack.BackgroundTransparency = 1 - open
+            iBarBack.BackgroundTransparency = m3Wave and 1 or 1 - open
             iBarFill.Size = UDim2.fromScale(fraction, 1)
             iBarFill.BackgroundColor3 = accent
-            iBarFill.BackgroundTransparency = 1 - open
-            iTimeL.Position = UDim2.fromOffset(14, 108)
+            iBarFill.BackgroundTransparency = m3Wave and 1 or 1 - open
+            if m3Wave and open > 0.02 then
+                islandWave.update(fraction, accent, LINE, 1 - open, state.hasSong and not state.paused, dt)
+            else
+                islandWave.hide()
+            end
+            local timeY = m3Wave and 112 or 108
+            iTimeL.Position = UDim2.fromOffset(14, timeY)
             iTimeL.Size = UDim2.fromOffset(60, 12)
-            iTimeR.Position = UDim2.fromOffset(ISL_W - 14 - 60, 108)
+            iTimeR.Position = UDim2.fromOffset(ISL_W - 14 - 60, timeY)
             iTimeR.Size = UDim2.fromOffset(60, 12)
             put(iTimeL, "Text", clockText(pos / 1000))
             put(iTimeR, "Text", clockText(state.duration))
             iTimeL.TextTransparency = 1 - open
             iTimeR.TextTransparency = 1 - open
 
-            iPlay.Text = state.paused and "\226\150\182" or "\226\150\140\226\150\140" -- ▶ or ▌▌
+            iPlay.Text = state.paused and "\226\150\182" or "" -- ▶ (paused) or the drawn bars (playing)
+            iPlay.TextSize = 24
             for _, b in iButtons do
                 b.TextTransparency = 1 - open
                 b.Active = open > 0.8
                 b.TextColor3 = b == iPlay and accent or WHITE
+            end
+            for _, bar in iPauseBars do
+                bar.Visible = not state.paused and open > 0.02
+                bar.BackgroundColor3 = accent
+                bar.BackgroundTransparency = 1 - open
             end
 
             --  the little equaliser on the closed pill
@@ -864,6 +1036,11 @@ do -- MUS
                     put(hudLine, "Text", "")
                 end
             end
+            if showHud and m3Wave then
+                cardWave.update(barFill.Size.X.Scale, accent, LINE, 0, state.hasSong and not state.paused, dt)
+            else
+                cardWave.hide()
+            end
 
             --  3D lyrics
             local camera = workspace.CurrentCamera
@@ -871,6 +1048,7 @@ do -- MUS
             if not show3d then
                 for _, sl in slots do put(sl.sgui, "Enabled", false) end
                 shownIndex, shownLyrics = nil, nil
+                if bloom ~= nil then pcall(function() bloom:Destroy() end); bloom = nil end
                 return
             end
 
@@ -891,10 +1069,31 @@ do -- MUS
             local rainbowPhase = (os.clock() * 0.15) % 1
             local wiggle = s.Wiggle ~= false
             local glow = s.Glow ~= false
+            --  Neon: a text cannot have a material, but a SurfaceGui can be emissive: Brightness above 1 makes the glyphs
+            --  shine like a Neon part (Roblox adds the bloom around them when Bloom / Future lighting is on)
+            local neon = s.NeonGlow == true -- off unless switched on; does not need the plain Glow
             local wordPop = s.WordPop ~= false
             local showTr = s.Translation ~= false
             local follow = s.Follow ~= false
             local rainbow = s.Rainbow == true
+            if neon and s.LyricsBloom ~= false then
+                if bloom == nil then
+                    pcall(function()
+                        bloom = Instance.new("BloomEffect")
+                        bloom.Name = HttpService:GenerateGUID(false)
+                        bloom.Size = 24
+                        bloom.Parent = game:GetService("Lighting")
+                    end)
+                end
+                -- the bloom only lifts what is brighter than the threshold: raise it and just the lyrics glow
+                if bloom ~= nil then
+                    put(bloom, "Intensity", math.clamp(s.BloomLevel or 0.7, 0.1, 3))
+                    put(bloom, "Threshold", math.clamp(s.BloomThreshold or 0.95, 0.5, 3))
+                end
+            elseif bloom ~= nil then
+                pcall(function() bloom:Destroy() end)
+                bloom = nil
+            end
             local frame = math.floor(os.clock() * WIGGLE_FPS)
             local fadeStep = math.min(1, dt / 0.4)
             local followStep = 1 - math.exp(-dt / 0.09)
@@ -903,6 +1102,21 @@ do -- MUS
             local ink = Color3.new(1, 1, 1)
             local sungInk = accent:Lerp(ink, 0.25)
 
+            --  Stick To Walls: ONE wall for both lines (the one straight ahead, level: a downward look would hit the floor
+            --  first); a line's own spread then moves it along that wall, at the same angle it would have in the air
+            local wallHit
+            if s.WallMount == true then
+                local filter = { camera }
+                if localPlayer ~= nil and localPlayer.Character ~= nil then table.insert(filter, localPlayer.Character) end
+                wallParams.FilterDescendantsInstances = filter
+                local look = cf.LookVector
+                local level = Vector3.new(look.X, 0, look.Z)
+                if level.Magnitude > 0.05 then
+                    local hit = workspace:Raycast(camPos, level.Unit * ((s.Distance or 14) * 4), wallParams)
+                    if hit ~= nil and math.abs(hit.Normal.Y) < 0.6 then wallHit = hit end
+                end
+            end
+
             for _, sl in slots do
                 --  fade (0.4 s, linear)
                 if sl.alpha < sl.target then sl.alpha = math.min(sl.target, sl.alpha + fadeStep)
@@ -910,15 +1124,56 @@ do -- MUS
 
                 local visible = sl.alpha > 0.01 and sl.line ~= nil
                 put(sl.sgui, "Enabled", visible)
+                put(sl.sgui, "Brightness", neon and math.clamp(s.NeonLevel or 1.2, 1, 12) or 1)
+                -- Roblox draws an AlwaysOnTop gui after the post effects, so Bloom (the game's or the hub's) never touches it:
+                -- with Neon Glow on the lyrics are part of the scene instead (walls closer than the lyrics hide them)
+                put(sl.sgui, "AlwaysOnTop", not neon)
                 if visible then
                     --  placement: in front of the camera, turned by the line's own spread, nudged by the offsets
                     local base = cf * CFrame.Angles(math.rad(sl.pitch), math.rad(sl.yaw), 0)
-                    local target = (base * CFrame.new(0, 0, -(s.Distance or 14))).Position
+                    local distance = s.Distance or 14
+                    local target = (base * CFrame.new(0, 0, -distance)).Position
                         + cf.RightVector * (s.OffsetX or 0) + cf.UpVector * (s.OffsetY or -2.5)
-                    if sl.pos == nil then sl.pos = target
-                    elseif follow then sl.pos = sl.pos:Lerp(target, followStep) end
+                    --  pasted on the wall: when a line appears it is put on the wall in front of you, facing out of it, at its
+                    --  own size (it looks smaller the farther the wall is), and it stays THERE whichever way you turn; with no
+                    --  wall at that moment the line floats in front of the camera as usual
+                    local wallNormal
+                    if s.WallMount == true then
+                        if sl.locked == nil then
+                            if wallHit ~= nil then
+                                local n = wallHit.Normal
+                                local along = Vector3.yAxis:Cross(n)
+                                local reach = wallHit.Distance
+                                sl.locked = {
+                                    pos = wallHit.Position + n * 0.08
+                                        + along * ((s.OffsetX or 0) - math.tan(math.rad(sl.yaw)) * reach) -- a positive yaw turns left
+                                        + Vector3.yAxis * ((s.OffsetY or -2.5) + math.tan(math.rad(sl.pitch)) * reach),
+                                    normal = n,
+                                }
+                            else
+                                sl.locked = false
+                            end
+                        end
+                        if sl.locked then
+                            target = sl.locked.pos
+                            wallNormal = sl.locked.normal
+                        end
+                    else
+                        sl.locked = nil
+                    end
+                    if wallNormal ~= nil then
+                        sl.pos = target
+                    elseif sl.pos == nil then
+                        sl.pos = target
+                    elseif follow then
+                        sl.pos = sl.pos:Lerp(target, followStep)
+                    end
                     sl.part.Size = Vector3.new(PART_W * sizeMul, PART_H * sizeMul, 0.05)
-                    sl.part.CFrame = CFrame.lookAt(sl.pos, camPos)
+                    if wallNormal ~= nil then
+                        sl.part.CFrame = CFrame.lookAt(sl.pos, sl.pos + wallNormal)
+                    else
+                        sl.part.CFrame = CFrame.lookAt(sl.pos, camPos)
+                    end
                     if sl.part.Parent ~= camera then sl.part.Parent = camera end
 
                     --  glyphs
@@ -967,7 +1222,19 @@ do -- MUS
                             label.TextColor3 = color
                             label.TextTransparency = 1 - alpha
                             label.TextStrokeTransparency = 1 - a * 0.5
-                            if glow then
+                            if neon then
+                                -- a neon sign: a white-hot core (it is what blooms) inside a black outline, so the glyphs stay
+                                -- readable on a bright floor and the outline is not washed out by the bloom
+                                local stroke = g.stroke
+                                -- the core: half white, so the cover colour still shows
+                                label.TextColor3 = color:Lerp(ink, 0.5)
+                                label.TextTransparency = 1 - a * (0.6 + 0.4 * sung)
+                                label.TextStrokeColor3 = Color3.new(0, 0, 0)
+                                label.TextStrokeTransparency = 1 - a * 0.9
+                                stroke.Color = Color3.new(0, 0, 0)
+                                stroke.Thickness = g.glow * 1.3
+                                stroke.Transparency = 1 - a * 0.9
+                            elseif glow then
                                 local stroke = g.stroke
                                 stroke.Color = color
                                 stroke.Thickness = g.glow
@@ -993,6 +1260,7 @@ do -- MUS
         K.onUnload(function()
             alive = false
             pcall(function() conn:Disconnect() end)
+            if bloom ~= nil then pcall(function() bloom:Destroy() end) end
             for _, sl in slots do
                 pcall(function() sl.part:Destroy() end)
                 pcall(function() sl.sgui:Destroy() end)
