@@ -39,6 +39,7 @@ do -- MUS
         lyrics:AddToggle({ Label = "3D Lyrics", Tooltip = "The current line floats in front of the camera, glyph by glyph, and fills while it is sung", Config = M("Lyrics3D") })
         lyrics:AddSlider({ Label = "Spread Angle (deg)", Min = 0, Max = 60, Config = M("Spread") })
         lyrics:AddToggle({ Label = "Glow", Tooltip = "Brighter glow where it is being sung", Config = M("Glow") })
+        lyrics:AddSlider({ Label = "Lyrics Opacity (%)", Min = 10, Max = 100, Step = 5, Config = M("Opacity") })
         lyrics:AddToggle({ Label = "Stick To Walls", Tooltip = "The line is pasted on the wall in front of you (facing out of it; the farther the wall, the smaller it looks) instead of floating in front of the camera; with no wall in range it floats as usual", Config = M("WallMount") })
         lyrics:AddToggle({ Label = "Neon Glow", Tooltip = "The lyrics shine like a neon sign: a white-hot core in a black outline (works without Glow; Bloom / Future lighting makes it brighter)", Config = M("NeonGlow") })
         lyrics:AddSlider({ Label = "Neon Intensity", Min = 1, Max = 12, Step = 0.5, Config = M("NeonLevel") })
@@ -1068,6 +1069,7 @@ do -- MUS
             end
 
             local sizeMul = (s.Size or 100) / 100
+            local lyricOp = math.clamp((s.Opacity or 100) / 100, 0.1, 1)
             local rainbowPhase = (os.clock() * 0.15) % 1
             local wiggle = s.Wiggle ~= false
             local glow = s.Glow ~= false
@@ -1218,7 +1220,7 @@ do -- MUS
                             local k = math.clamp(t / 160, 0, 1)
                             local appearK = k * k * (3 - 2 * k)
                             local pop = wordPop and (1 + 0.55 * (1 - k)) or 1
-                            local a = appearK * sl.alpha
+                            local a = appearK * sl.alpha * lyricOp
                             local sung
                             if g.word then
                                 --  a timed word fills glyph by glyph over its own length
@@ -1268,8 +1270,8 @@ do -- MUS
                             end
                         end
                     end
-                    sl.tr.TextTransparency = showTr and (1 - sl.alpha * 0.8) or 1
-                    sl.tr.TextStrokeTransparency = showTr and (1 - sl.alpha * 0.5) or 1
+                    sl.tr.TextTransparency = showTr and (1 - sl.alpha * lyricOp * 0.8) or 1
+                    sl.tr.TextStrokeTransparency = showTr and (1 - sl.alpha * lyricOp * 0.5) or 1
                 end
             end
         end)
