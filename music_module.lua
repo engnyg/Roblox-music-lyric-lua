@@ -557,6 +557,7 @@ do -- MUS
         local slots = { newSlot(), newSlot() }
         local wallParams = RaycastParams.new() -- Stick To Walls: what the line is pasted on
         wallParams.RespectCanCollide = true
+        local occParams = RaycastParams.new() -- Neon Glow: is something (the held weapon, a wall) between the camera and the line?
         local localPlayer = game:GetService("Players").LocalPlayer
         local bloom = nil -- Neon Glow: a bloom of its own while the lyrics are on screen, the game may have none
         local active = 1
@@ -1126,8 +1127,21 @@ do -- MUS
                 put(sl.sgui, "Enabled", visible)
                 put(sl.sgui, "Brightness", neon and math.clamp(s.NeonLevel or 1.2, 1, 12) or 1)
                 -- Roblox draws an AlwaysOnTop gui after the post effects, so Bloom (the game's or the hub's) never touches it:
-                -- with Neon Glow on the lyrics are part of the scene instead (walls closer than the lyrics hide them)
-                put(sl.sgui, "AlwaysOnTop", not neon)
+                -- with Neon Glow on the lyrics are part of the scene instead, where something closer (the weapon, a wall)
+                -- would cover them. So the line is drawn on top only while it is covered, and in the scene (with the bloom)
+                -- the rest of the time; a short hold keeps it from flickering at the edge of the weapon.
+                local onTop = not neon
+                if neon and sl.alpha > 0.01 and sl.pos ~= nil then
+                    local filter = { camera }
+                    if localPlayer ~= nil and localPlayer.Character ~= nil then table.insert(filter, localPlayer.Character) end
+                    occParams.FilterDescendantsInstances = filter
+                    local toward = sl.pos - camera.CFrame.Position
+                    local hit = workspace:Raycast(camera.CFrame.Position, toward, occParams)
+                    local now = os.clock()
+                    if hit ~= nil and hit.Distance < toward.Magnitude - 0.3 then sl.coveredAt = now end
+                    onTop = sl.coveredAt ~= nil and now - sl.coveredAt < 0.3
+                end
+                put(sl.sgui, "AlwaysOnTop", onTop)
                 if visible then
                     --  placement: in front of the camera, turned by the line's own spread, nudged by the offsets
                     local base = cf * CFrame.Angles(math.rad(sl.pitch), math.rad(sl.yaw), 0)
