@@ -557,6 +557,7 @@ do -- MUS
         local slots = { newSlot(), newSlot() }
         local wallParams = RaycastParams.new() -- Stick To Walls: what the line is pasted on
         wallParams.RespectCanCollide = true
+        local NEAR_DIST = 0.6 -- Neon Glow: how far in front of the camera a floating line is drawn (see the placement)
         local occParams = RaycastParams.new() -- Neon Glow: is something (the held weapon, a wall) between the camera and the line?
         local localPlayer = game:GetService("Players").LocalPlayer
         local bloom = nil -- Neon Glow: a bloom of its own while the lyrics are on screen, the game may have none
@@ -1128,10 +1129,11 @@ do -- MUS
                 put(sl.sgui, "Brightness", neon and math.clamp(s.NeonLevel or 1.2, 1, 12) or 1)
                 -- Roblox draws an AlwaysOnTop gui after the post effects, so Bloom (the game's or the hub's) never touches it:
                 -- with Neon Glow on the lyrics are part of the scene instead, where something closer (the weapon, a wall)
-                -- would cover them. So the line is drawn on top only while it is covered, and in the scene (with the bloom)
-                -- the rest of the time; a short hold keeps it from flickering at the edge of the weapon.
+                -- would cover them. A floating line is drawn right in front of the camera, so nothing covers it; a line pasted on
+                -- a wall cannot be, so it is drawn on top only while it is covered, and in the scene (with the bloom) the
+                -- rest of the time; a short hold keeps it from flickering at the edge of the weapon.
                 local onTop = not neon
-                if neon and sl.alpha > 0.01 and sl.pos ~= nil then
+                if neon and sl.wallPinned == true and sl.alpha > 0.01 and sl.pos ~= nil then
                     local filter = { camera }
                     if localPlayer ~= nil and localPlayer.Character ~= nil then table.insert(filter, localPlayer.Character) end
                     occParams.FilterDescendantsInstances = filter
@@ -1182,11 +1184,19 @@ do -- MUS
                     elseif follow then
                         sl.pos = sl.pos:Lerp(target, followStep)
                     end
-                    sl.part.Size = Vector3.new(PART_W * sizeMul, PART_H * sizeMul, 0.05)
+                    sl.wallPinned = wallNormal ~= nil
                     if wallNormal ~= nil then
+                        sl.part.Size = Vector3.new(PART_W * sizeMul, PART_H * sizeMul, 0.05)
                         sl.part.CFrame = CFrame.lookAt(sl.pos, sl.pos + wallNormal)
                     else
-                        sl.part.CFrame = CFrame.lookAt(sl.pos, camPos)
+                        --  Neon Glow, a floating line: it is drawn right in front of the camera (closer than the weapon and
+                        --  any wall) and scaled down by the same factor, so it looks exactly the same size and place on
+                        --  screen but nothing can cover it, and it stays part of the scene, so the bloom reaches it
+                        local toLine = sl.pos - camPos
+                        local dist = toLine.Magnitude
+                        local k = (neon and dist > NEAR_DIST * 1.5) and NEAR_DIST / dist or 1
+                        sl.part.Size = Vector3.new(PART_W * sizeMul * k, PART_H * sizeMul * k, 0.05 * k)
+                        sl.part.CFrame = CFrame.lookAt(camPos + toLine * k, camPos)
                     end
                     if sl.part.Parent ~= camera then sl.part.Parent = camera end
 
