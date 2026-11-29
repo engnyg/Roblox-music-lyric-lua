@@ -1,0 +1,34 @@
+# Roblox-music-lyric-lua
+
+Spotify 正在播放 + 3D 歌詞，做成 kh.lua 的「Visuals > Music」頁面（仿 NeoRaven 的 music player）。
+
+## 內容
+
+| 檔案 | 說明 |
+|---|---|
+| `kh.lua` | 已經加入 Music 模組的完整腳本 |
+| `music_module.lua` | 只有 Music 模組本身（插在 `K.Mark("before main (j1)")` 之前，並需要 `tbl19.MusicLyrics` 預設值與選單頁） |
+| `NowPlaying/` | C# 小程式原始碼：讀取 Windows 媒體工作階段 (SMTC)，在 `127.0.0.1:9863` 提供介面，取代 Now Playing |
+
+## 使用
+
+1. 編譯 NowPlaying（需要 .NET SDK 10）：
+
+   ```
+   cd NowPlaying
+   dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o ..\publish
+   ```
+
+2. 執行 `publish\NowPlaying.exe`（參數：`--port 9863`、`--prefer Spotify`、`--no-lyrics`、`--hide`）。
+3. 在遊戲內執行 `kh.lua`，到 Visuals > Music 開啟 Music Lyrics。
+
+## NowPlaying 介面
+
+- `/api/query`、`/api/query/progress`：歌名、歌手、進度
+- `/api/lyric`：歌詞 (lrclib.net，含逐字時間)
+- `/api/cover`、`/api/cover/color`：封面圖與主色
+- `/api/control?cmd=prev|toggle|next`：控制按鈕（需要標頭 `X-NowPlaying: 1`）
+
+## 功能
+
+播放器卡片 / 音樂島、封面、封面取色、3D 歌詞（散布角度、發光、手繪抖動、逐字彈出、彩虹、翻譯、跟隨視角、距離與偏移）、逐字歌詞。
