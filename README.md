@@ -6,8 +6,7 @@ Spotify 正在播放 + 3D 歌詞，做成 kh.lua 的「Visuals > Music」頁面�
 
 | 檔案 | 說明 |
 |---|---|
-| `kh.lua` | 已經加入 Music 模組的完整腳本 |
-| `music_module.lua` | 只有 Music 模組本身（插在 `K.Mark("before main (j1)")` 之前，並需要 `tbl19.MusicLyrics` 預設值與選單頁） |
+| `music_module.lua` | Music 模組本身（插在 `K.Mark("before main (j1)")` 之前，並需要 `tbl19.MusicLyrics` 預設值與選單頁） |
 | `NowPlaying/` | C# 小程式原始碼：讀取 Windows 媒體工作階段 (SMTC)，在 `127.0.0.1:9863` 提供介面，取代 Now Playing |
 
 ## 使用
@@ -20,7 +19,7 @@ Spotify 正在播放 + 3D 歌詞，做成 kh.lua 的「Visuals > Music」頁面�
    ```
 
 2. 執行 `publish\NowPlaying.exe`（參數：`--port 9863`、`--prefer Spotify`、`--no-lyrics`、`--hide`）。
-3. 在遊戲內執行 `kh.lua`，到 Visuals > Music 開啟 Music Lyrics。
+3. 把 `music_module.lua` 放進 kh.lua，之後在遊戲內到 Visuals > Music 開啟 Music Lyrics。
 
 ## NowPlaying 介面
 
