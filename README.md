@@ -11,7 +11,7 @@ Spotify 正在播放 + 3D 歌詞，做成 kh.lua 的「Visuals > Music」頁面�
 
 ## 使用
 
-1. 編譯 NowPlaying（需要 .NET SDK 10）：
+1. 取得 NowPlaying.exe：可直接從 [Releases](https://github.com/engnyg/Roblox-music-lyric-lua/releases) 下載（需要 .NET 10 Runtime），或自己編譯（需要 .NET SDK 10）：
 
    ```
    cd NowPlaying
