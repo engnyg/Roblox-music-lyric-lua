@@ -395,6 +395,11 @@ do -- MUS
         --  helpers ---------------------------------------------------------------------------------------------------
         local function create(className, props)
             local instance = Instance.new(className)
+            --  Roblox translates a label whose text is a whole entry of the game's localization table ("R" became
+            --  "右" in a Chinese client): the lyrics and the player texts must stay as they are
+            if className == "TextLabel" or className == "TextButton" then
+                pcall(function() instance.AutoLocalize = false end)
+            end
             for k, v in props do
                 if k ~= "Parent" then instance[k] = v end
             end
@@ -627,6 +632,8 @@ do -- MUS
                         table.insert(slot.glyphs, {
                             label = label, scale = scale, stroke = stroke,
                             cx = x + item.w / 2, cy = y, index = index,
+                            --  glow width: thin enough that the small holes of a letter (R, e, a) stay open
+                            glow = math.clamp(size * 0.035, 1.5, 3),
                             --  a glyph with a word appears when the word starts; the others one after the other
                             word = info and info.word or nil,
                             within = info and info.within or 0,
@@ -963,7 +970,7 @@ do -- MUS
                             if glow then
                                 local stroke = g.stroke
                                 stroke.Color = color
-                                stroke.Thickness = 5
+                                stroke.Thickness = g.glow
                                 stroke.Transparency = 1 - a * (0.12 + 0.28 * sung)
                             else
                                 g.stroke.Transparency = 1
