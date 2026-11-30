@@ -8,6 +8,7 @@
 //   GET /api/control?cmd=toggle|play|pause|next|prev|seek&ms=123   (需要標頭 X-NowPlaying) -> { ok }
 //   /api/lyric 在 lrclib 有逐字歌詞時另外附 lines = [ { t, e, text, words = [ { t, text } ] } ]
 // 參數: --port 9863   --prefer Spotify   --no-lyrics   --hide (隱藏主控台視窗)
+//       --lan  讓同一個 Wi-Fi 的手機 (iOS / Android 的 executor) 連得到: 監聽所有網卡 (需要以系統管理員身分執行，並放行防火牆埠)
 
 using System.Collections.Concurrent;
 using System.Net;
@@ -30,6 +31,7 @@ internal static class Program
     private static int _port = 9863;
     private static string _prefer = "Spotify";
     private static bool _noLyrics;
+    private static bool _lan;
     private static GlobalSystemMediaTransportControlsSessionManager _manager = null!;
 
     private sealed record Np(bool HasSong, bool Paused, string Title, string Artist, string Album, double DurationSec, long PositionMs);
@@ -45,6 +47,7 @@ internal static class Program
                 case "--port" when i + 1 < args.Length && int.TryParse(args[i + 1], out var p): _port = p; i++; break;
                 case "--prefer" when i + 1 < args.Length: _prefer = args[++i]; break;
                 case "--no-lyrics": _noLyrics = true; break;
+                case "--lan": _lan = true; break;
                 case "--hide": hide = true; break;
             }
         }
@@ -53,14 +56,14 @@ internal static class Program
         _manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
 
         var listener = new HttpListener();
-        listener.Prefixes.Add($"http://127.0.0.1:{_port}/");
+        listener.Prefixes.Add(_lan ? $"http://+:{_port}/" : $"http://127.0.0.1:{_port}/");
         try
         {
             listener.Start();
         }
         catch (Exception e)
         {
-            Console.WriteLine($"無法在 127.0.0.1:{_port} 啟動 (埠被占用? 可能原本的 Now Playing 還在執行): {e.Message}");
+            Console.WriteLine($"無法在 {(_lan ? "0.0.0.0" : "127.0.0.1")}:{_port} 啟動 (埠被占用? 可能原本的 Now Playing 還在執行；--lan 需要系統管理員身分): {e.Message}");
             return 1;
         }
         Console.WriteLine($"Now Playing (SMTC) 已啟動: http://127.0.0.1:{_port}/api/query    按 Ctrl+C 結束");
