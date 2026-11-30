@@ -1,27 +1,16 @@
 --==========================================================================
 --  Music Lyrics: a "now playing" HUD and 3D lyrics floating in the world.
 --
---  Where the song comes from (works on iOS / Android / PC; set the variables BEFORE the script runs):
---
---   1. Last.fm (easiest on a phone; needs no program): scrobble Spotify to Last.fm (Spotify > Settings > Apps) and set
---          getgenv().KiciaLastfmUser = "<last.fm user name>"
---          getgenv().KiciaLastfmKey  = "<last.fm API key>"     (free: last.fm/api/account/create)
---      Last.fm knows the song but not the position or the pause state: the lyrics start counting when a new song is
---      seen (move them with "Lyric Offset"), and the song counts as playing until Last.fm stops reporting it.
---   2. Spotify Web API (exact position, pause state and the transport buttons; Premium for the buttons):
---          getgenv().KiciaSpotifyToken = "<OAuth token with user-read-currently-playing>"   (valid for 1 hour)
---   3. The Now Playing program on a PC (NowPlaying.exe next to this script, or the original
---      github.com/Widdit/now-playing-service). It reads Spotify (and most other players) through the Windows media
---      session (SMTC) and serves it on http://127.0.0.1:9863 :
---          GET /api/query           -> { player = { hasSong, isPaused, ... }, track = { title, author, album, duration } }
---          GET /api/query/progress  -> { progress = <milliseconds> }
---          GET /api/lyric           -> { hasLyric, lrc, hasTranslatedLyric, translatedLyric, ... }
---          GET /api/cover           -> the cover picture
---      getgenv().KiciaMusicHost replaces the address; a phone on the same Wi-Fi uses the PC's address, for example
---      "http://192.168.1.5:9863" (start NowPlaying.exe with --lan).
---  getgenv().KiciaMusicSource = "lastfm" | "spotify" | "nowplaying" forces one; otherwise the first of Spotify token,
---  Last.fm user + key, Now Playing is used. The lyrics come from the program, or from the public LRCLIB API
---  (lrclib.net, by title / artist; always for Last.fm and Spotify).
+--  The song comes from the Now Playing program (NowPlaying.exe next to this script, or the original
+--  github.com/Widdit/now-playing-service). It reads Spotify (and most other players) through the Windows media
+--  session (SMTC) and serves it on http://127.0.0.1:9863 :
+--      GET /api/query           -> { player = { hasSong, isPaused, ... }, track = { title, author, album, duration } }
+--      GET /api/query/progress  -> { progress = <milliseconds> }
+--      GET /api/lyric           -> { hasLyric, lrc, hasTranslatedLyric, translatedLyric, ... }
+--      GET /api/cover           -> the cover picture
+--  Start it on the PC and play a song; this script only talks to it. getgenv().KiciaMusicHost replaces the address
+--  (for example "http://192.168.1.5:9863"). With no lyric from the program, the public LRCLIB API (lrclib.net) is
+--  asked by title / artist when "Online Lyrics Fallback" is on.
 --
 --  The 3D lyrics follow NeoRaven's WorldLyrics: every line is a block of single glyphs floating in front of the
 --  camera. The glyphs appear one after the other (smooth fade, a small rise and a pop), wiggle at 8 fps, glow, turn
@@ -35,10 +24,10 @@ do -- MUS
         local function M(...) return { "MusicLyrics", ... } end
 
         local player = grid:AddSection({ Title = "Music Player", Side = "left" })
-        local on = player:AddToggle({ Label = "Music Lyrics", Tooltip = "Shows the song you are playing and its lyrics. PC: NowPlaying.exe (127.0.0.1:9863). iOS / Android: set getgenv().KiciaLastfmUser + KiciaLastfmKey (Last.fm) or getgenv().KiciaSpotifyToken, or getgenv().KiciaMusicHost to your PC's address.", Config = M("Enabled") })
+        local on = player:AddToggle({ Label = "Music Lyrics", Tooltip = "Shows the song you are playing (Spotify and most players) and its lyrics. Needs NowPlaying.exe (or Now Playing) running on this PC; it is read from 127.0.0.1:9863.", Config = M("Enabled") })
         player:AddColor({ Row = on.Row, Config = M("Color") })
         player:AddDropdown({ Label = "Player Style", Options = { "Card", "Island" }, Config = M("HudStyle") })
-        player:AddToggle({ Label = "Player HUD", Tooltip = "Cover, title, artist, progress and the current line. Drag the card while the menu is open (on a phone use the Island style: tap it to open or close).", Config = M("Hud") })
+        player:AddToggle({ Label = "Player HUD", Tooltip = "Cover, title, artist, progress and the current line. Drag the card while the menu is open.", Config = M("Hud") })
         player:AddToggle({ Label = "Cover Art", Tooltip = "The album cover (read from the Now Playing program)", Config = M("Cover") })
         player:AddToggle({ Label = "Cover Color", Tooltip = "The player and the lyrics take the main color of the cover", Config = M("CoverColor") })
         player:AddSlider({ Label = "HUD Scale (%)", Min = 50, Max = 200, Config = M("Scale") })
@@ -82,21 +71,7 @@ do -- MUS
         local TextService = game:GetService("TextService")
         local config = tbl17.bG()
 
-        --  getgenv().<name> as a non-empty string, or nil
-        local function genv(name)
-            local ok, v = pcall(function() return getgenv()[name] end)
-            if ok and type(v) == "string" and v ~= "" then return v end
-            return nil
-        end
-        local DEFAULT_HOST = "http://127.0.0.1:9863"
-        local HOST = genv("KiciaMusicHost") or DEFAULT_HOST
-        if not string.find(HOST, "^%a+://") then HOST = "http://" .. HOST end
-        HOST = string.gsub(HOST, "/+$", "")
-        --  a phone / tablet has no mouse: the island opens with a tap instead of the mouse over it
-        local touchOnly = (function()
-            local uis = game:GetService("UserInputService")
-            return uis.TouchEnabled and not uis.MouseEnabled
-        end)()
+        local HOST = (getgenv and getgenv().KiciaMusicHost) or "http://127.0.0.1:9863"
         local httpRequest = K.fn("request") or K.fn("http_request") or (syn and syn.request) or request or http_request
 
         local WHITE = Color3.fromRGB(235, 235, 240)
@@ -144,8 +119,6 @@ do -- MUS
             posAt = os.clock(),
             lyrics = nil,      -- { { t = ms, text = "", tr = "" }, ... } sorted by t
             lyricsState = "none", -- "none" | "loading" | "ready" | "missing"
-            source = "nowplaying", -- "nowplaying" | "lastfm" | "spotify": where the song comes from
-            coverUrl = nil,    -- address of the cover picture (Last.fm / Spotify; the program serves its own)
             cover = nil,       -- asset url of the cover picture (getcustomasset), for state.coverKey
             coverKey = "",
             status = "Waiting for the Now Playing service",
@@ -170,133 +143,20 @@ do -- MUS
             if binary or utf8.len(fixed) then return fixed end
             return body
         end
-        local function httpCall(options)
+        local function httpGet(url, binary)
             if type(httpRequest) ~= "function" then return nil, "this executor has no request()" end
-            local ok, res = pcall(httpRequest, options)
+            local ok, res = pcall(httpRequest, { Url = url, Method = "GET" })
             if not ok or type(res) ~= "table" then return nil, tostring(res) end
-            return res
-        end
-        local function httpGet(url, binary, headers)
-            local res, err = httpCall({ Url = url, Method = "GET", Headers = headers })
-            if not res then return nil, err end
             if res.StatusCode ~= 200 or type(res.Body) ~= "string" then return nil, "HTTP " .. tostring(res.StatusCode) end
             return fixBody(res.Body, binary)
         end
-        local function getJson(url, headers)
-            local body, err = httpGet(url, false, headers)
+        local function getJson(url)
+            local body, err = httpGet(url)
             if not body then return nil, err end
             local ok, data = pcall(HttpService.JSONDecode, HttpService, body)
             if not ok or type(data) ~= "table" then return nil, "bad json" end
             return data
         end
-
-        --  song sources ------------------------------------------------------------------------------------------------
-        --  Each poller returns nil, "reason" when the source could not be read, or a table:
-        --      { hasSong = false }   or
-        --      { hasSong, paused, title, artist, album, duration (seconds, 0 = unknown), posMs (nil = unknown), coverUrl }
-        local function sourceName()
-            local want = genv("KiciaMusicSource")
-            if want then
-                want = string.gsub(string.lower(want), "[^%a]", "")
-                if want == "spotify" or want == "lastfm" or want == "nowplaying" then return want end
-            end
-            if genv("KiciaSpotifyToken") then return "spotify" end
-            if genv("KiciaLastfmUser") and genv("KiciaLastfmKey") then return "lastfm" end
-            return "nowplaying"
-        end
-
-        local function pollNowPlaying()
-            local q, err = getJson(HOST .. "/api/query")
-            if not q then return nil, err end
-            local player, track = q.player, q.track
-            if not (type(player) == "table" and player.hasSong == true and type(track) == "table") then
-                return { hasSong = false }
-            end
-            local dur = tonumber(track.duration) or 0
-            if dur > 36000 then dur /= 1000 end
-            return {
-                hasSong = true, paused = player.isPaused == true,
-                title = tostring(track.title or ""), artist = tostring(track.author or ""), album = tostring(track.album or ""),
-                duration = dur,
-            }
-        end
-
-        --  Spotify Web API: GET /v1/me/player/currently-playing (exact position and pause state)
-        local function pollSpotify()
-            local token = genv("KiciaSpotifyToken")
-            if not token then return nil, "set getgenv().KiciaSpotifyToken" end
-            local res, err = httpCall({
-                Url = "https://api.spotify.com/v1/me/player/currently-playing?additional_types=episode",
-                Method = "GET", Headers = { Authorization = "Bearer " .. token },
-            })
-            if not res then return nil, err end
-            if res.StatusCode == 204 then return { hasSong = false } end
-            if res.StatusCode == 401 then return nil, "Spotify token expired or invalid" end
-            if res.StatusCode == 429 then return nil, "Spotify rate limit" end
-            if res.StatusCode ~= 200 or type(res.Body) ~= "string" then return nil, "HTTP " .. tostring(res.StatusCode) end
-            local ok, data = pcall(HttpService.JSONDecode, HttpService, fixBody(res.Body))
-            if not ok or type(data) ~= "table" or type(data.item) ~= "table" then return { hasSong = false } end
-            local item = data.item
-            local names = {}
-            if type(item.artists) == "table" then
-                for _, a in item.artists do
-                    if type(a) == "table" and type(a.name) == "string" then table.insert(names, a.name) end
-                end
-            end
-            if #names == 0 and type(item.show) == "table" and type(item.show.name) == "string" then names[1] = item.show.name end
-            local album = type(item.album) == "table" and item.album or {}
-            local images = type(album.images) == "table" and album.images or (type(item.images) == "table" and item.images or {})
-            local image = images[2] or images[1] -- the 300 px one
-            return {
-                hasSong = true, paused = data.is_playing ~= true,
-                title = tostring(item.name or ""), artist = table.concat(names, ", "), album = tostring(album.name or ""),
-                duration = (tonumber(item.duration_ms) or 0) / 1000, posMs = tonumber(data.progress_ms),
-                coverUrl = type(image) == "table" and type(image.url) == "string" and image.url or nil,
-            }
-        end
-
-        --  Last.fm: user.getRecentTracks, the track flagged nowplaying (Last.fm has no position and no pause state)
-        local LASTFM = "https://ws.audioscrobbler.com/2.0/?format=json&api_key="
-        local LASTFM_NO_ART = "2a96cbd8b46e442fc41c2b86b821562f" -- the grey star Last.fm serves when it has no picture
-        local lastfmKey, lastfmDuration = "", 0
-        local function pollLastfm()
-            local user, apiKey = genv("KiciaLastfmUser"), genv("KiciaLastfmKey")
-            if not (user and apiKey) then return nil, "set getgenv().KiciaLastfmUser and KiciaLastfmKey" end
-            local data, err = getJson(LASTFM .. HttpService:UrlEncode(apiKey) .. "&method=user.getrecenttracks&limit=1&user=" .. HttpService:UrlEncode(user))
-            if not data then return nil, (err == "HTTP 403" or err == "HTTP 404") and "Last.fm: wrong user or API key" or err end
-            local list = type(data.recenttracks) == "table" and data.recenttracks.track
-            local track = type(list) == "table" and (list.name ~= nil and list or list[1]) or nil
-            local attr = type(track) == "table" and track["@attr"]
-            if type(attr) ~= "table" or attr.nowplaying ~= "true" then return { hasSong = false } end
-            local artist = type(track.artist) == "table" and (track.artist["#text"] or track.artist.name) or track.artist
-            local album = type(track.album) == "table" and track.album["#text"] or ""
-            local title, artistText = tostring(track.name or ""), tostring(artist or "")
-            local cover
-            if type(track.image) == "table" then
-                for i = #track.image, 1, -1 do -- small .. extralarge: take the biggest
-                    local im = track.image[i]
-                    local url = type(im) == "table" and im["#text"]
-                    if type(url) == "string" and url ~= "" and not string.find(url, LASTFM_NO_ART, 1, true) then
-                        cover = url
-                        break
-                    end
-                end
-            end
-            local key = title .. "|" .. artistText
-            if key ~= lastfmKey then -- the length of the song, asked once per song (0 when Last.fm does not know it)
-                lastfmKey, lastfmDuration = key, 0
-                local info = getJson(LASTFM .. HttpService:UrlEncode(apiKey) .. "&method=track.getInfo&autocorrect=1&artist="
-                    .. HttpService:UrlEncode(artistText) .. "&track=" .. HttpService:UrlEncode(title))
-                local ms = info and type(info.track) == "table" and tonumber(info.track.duration)
-                if ms and ms > 0 then lastfmDuration = ms / 1000 end
-            end
-            return {
-                hasSong = true, paused = false, title = title, artist = artistText, album = tostring(album or ""),
-                duration = lastfmDuration, coverUrl = cover,
-            }
-        end
-        local pollers = { nowplaying = pollNowPlaying, spotify = pollSpotify, lastfm = pollLastfm }
-        local POLL_SECONDS = { spotify = 3, lastfm = 5 } -- Now Playing is polled about 3 times a second
 
         --  LRC -----------------------------------------------------------------------------------------------------
         --  "[01:23.45]text", several tags per line, optional <mm:ss.xx> word tags (dropped), [ar:..] tags ignored
@@ -374,34 +234,12 @@ do -- MUS
             return lines
         end
 
-        --  LRCLIB (lrclib.net): exact match by title / artist / length, then a search that takes the synced lyric whose
-        --  length is closest (Spotify and Last.fm titles rarely match the database to the second)
-        local function lrclibLyrics(title, artist, duration)
-            local function url(x) return HttpService:UrlEncode(x) end
-            local data = getJson("https://lrclib.net/api/get?artist_name=" .. url(artist) .. "&track_name=" .. url(title)
-                .. (duration > 0 and ("&duration=" .. math.floor(duration + 0.5)) or ""))
-            if data and type(data.syncedLyrics) == "string" and data.syncedLyrics ~= "" then return data end
-            local list = getJson("https://lrclib.net/api/search?track_name=" .. url(title) .. "&artist_name=" .. url(artist))
-            local best, bestDiff
-            if type(list) == "table" then
-                for _, item in list do
-                    if type(item) == "table" and type(item.syncedLyrics) == "string" and item.syncedLyrics ~= "" then
-                        local diff = duration > 0 and math.abs((tonumber(item.duration) or 0) - duration) or 0
-                        if bestDiff == nil or diff < bestDiff then best, bestDiff = item, diff end
-                    end
-                end
-            end
-            if best and (duration <= 0 or bestDiff <= 8) then return best end
-            return nil
-        end
-
         local function fetchLyrics(key, title, artist, duration)
             state.lyricsState = "loading"
             state.lyrics = nil
-            local source = state.source
             task.spawn(function()
-                --  the program finds lyrics a few seconds after the song starts: ask a few times
-                for _ = 1, (source == "nowplaying") and 6 or 0 do
+                --  the service finds lyrics a few seconds after the song starts: ask a few times
+                for _ = 1, 6 do
                     if not alive or state.key ~= key then return end
                     local data = getJson(HOST .. "/api/lyric")
                     if data and data.hasLyric and type(data.lrc) == "string" and data.lrc ~= "" then
@@ -416,14 +254,14 @@ do -- MUS
                 end
                 if not alive or state.key ~= key then return end
                 local s = settings()
-                --  Last.fm and Spotify have no lyrics of their own: LRCLIB is the source, whatever the fallback toggle says
-                if (source ~= "nowplaying" or (s and s.Fallback ~= false)) and title ~= "" then
-                    local data = lrclibLyrics(title, artist, duration)
-                    if data and state.key == key then
+                if s and s.Fallback ~= false and title ~= "" then
+                    local url = "https://lrclib.net/api/get?artist_name=" .. HttpService:UrlEncode(artist)
+                        .. "&track_name=" .. HttpService:UrlEncode(title)
+                        .. (duration > 0 and ("&duration=" .. math.floor(duration + 0.5)) or "")
+                    local data = getJson(url)
+                    if data and type(data.syncedLyrics) == "string" and data.syncedLyrics ~= "" and state.key == key then
                         local lines = buildLyrics(data.syncedLyrics, "")
                         if lines then
-                            --  Last.fm does not know every length: the progress bar takes it from the lyric
-                            if state.duration <= 0 and tonumber(data.duration) then state.duration = tonumber(data.duration) end
                             state.lyrics = lines
                             state.lyricsState = "ready"
                             return
@@ -463,66 +301,53 @@ do -- MUS
         local function fetchCover(key)
             state.cover = nil
             state.coverColor = nil
-            local source, coverUrl = state.source, state.coverUrl
             task.spawn(function()
                 local lastSize
-                --  the program updates the picture a moment after the title (asked twice); Last.fm / Spotify give its address
-                for _, delay in (source == "nowplaying") and { 1, 3 } or { 0.2 } do
+                for _, delay in { 1, 3 } do
                     task.wait(delay)
                     if not alive or state.key ~= key then return end
                     local s = settings()
                     if not (s and s.Cover ~= false) then return end
-                    local body
-                    if source == "nowplaying" then body = httpGet(HOST .. "/api/cover", true)
-                    elseif coverUrl then body = httpGet(coverUrl, true) end
+                    local body = httpGet(HOST .. "/api/cover", true)
                     if body and #body > 100 and #body ~= lastSize then
                         lastSize = #body
                         applyCover(key, body)
                         --  the colour of the cover (the program picks the most common colour of the picture)
-                        if source == "nowplaying" then
-                            local c = getJson(HOST .. "/api/cover/color")
-                            if c and tonumber(c.r) and tonumber(c.g) and tonumber(c.b) and state.key == key then
-                                state.coverColor = Color3.fromRGB(math.clamp(c.r, 0, 255), math.clamp(c.g, 0, 255), math.clamp(c.b, 0, 255))
-                            end
+                        local c = getJson(HOST .. "/api/cover/color")
+                        if c and tonumber(c.r) and tonumber(c.g) and tonumber(c.b) and state.key == key then
+                            state.coverColor = Color3.fromRGB(math.clamp(c.r, 0, 255), math.clamp(c.g, 0, 255), math.clamp(c.b, 0, 255))
                         end
                     end
                 end
             end)
         end
 
-        --  poll thread: Now Playing: /api/query once a second, /api/query/progress about 3 times a second;
-        --  Spotify every 3 s, Last.fm every 5 s (the position runs forward on the clock in between) --------------------------
+        --  poll thread: /api/query once a second, /api/query/progress about 3 times a second ------------------------------
         task.spawn(function()
-            local tick, fails, lastSource = 0, 0, nil
+            local tick = 0
             while alive do
                 local s = settings()
                 if s and s.Enabled then
-                    local src = sourceName()
-                    if src ~= lastSource then
-                        lastSource = src
-                        state.source = src
-                        state.key, state.hasSong, state.lyrics, state.lyricsState = "", false, nil, "none"
-                        tick, fails = 0, 0
-                    end
-                    if src ~= "nowplaying" or tick % 3 == 0 then
-                        local info, err = pollers[src]()
-                        if info then
-                            fails = 0
+                    if tick % 3 == 0 then
+                        local q, err = getJson(HOST .. "/api/query")
+                        if q then
                             state.online = true
-                            state.hasSong = info.hasSong == true
+                            local player, track = q.player, q.track
+                            state.hasSong = type(player) == "table" and player.hasSong == true and type(track) == "table"
                             if state.hasSong then
-                                state.paused = info.paused == true
-                                state.album = info.album
-                                state.duration = info.duration
-                                state.coverUrl = info.coverUrl
-                                local key = info.title .. "|" .. info.artist
+                                state.paused = player.isPaused == true
+                                local title = tostring(track.title or "")
+                                local artist = tostring(track.author or "")
+                                local dur = tonumber(track.duration) or 0
+                                if dur > 36000 then dur /= 1000 end
+                                state.album = tostring(track.album or "")
+                                state.duration = dur
+                                local key = title .. "|" .. artist
                                 if key ~= state.key then
-                                    state.title, state.artist, state.key = info.title, info.artist, key
-                                    state.posMs, state.posAt = info.posMs or 0, os.clock()
-                                    fetchLyrics(key, info.title, info.artist, info.duration)
+                                    state.title, state.artist, state.key = title, artist, key
+                                    state.posMs, state.posAt = 0, os.clock()
+                                    fetchLyrics(key, title, artist, dur)
                                     fetchCover(key)
-                                elseif info.posMs then
-                                    state.posMs, state.posAt = info.posMs, os.clock()
                                 end
                                 state.status = state.paused and "Paused" or "Playing"
                             else
@@ -532,26 +357,12 @@ do -- MUS
                                 state.lyricsState = "none"
                             end
                         else
-                            fails += 1
-                            local text
-                            if src == "nowplaying" then
-                                if HOST == DEFAULT_HOST and touchOnly then
-                                    text = "No music source: set getgenv().KiciaLastfmUser + KiciaLastfmKey"
-                                else
-                                    text = "Now Playing service not found at " .. HOST .. (err and (" (" .. tostring(err) .. ")") or "")
-                                end
-                            else
-                                text = tostring(err)
-                            end
-                            state.status = text
-                            --  a web source can miss a poll now and then: the song stays for two misses
-                            if src == "nowplaying" or fails >= 3 then
-                                state.online = false
-                                state.hasSong = false
-                            end
+                            state.online = false
+                            state.hasSong = false
+                            state.status = "Now Playing service not found at " .. HOST .. (err and (" (" .. tostring(err) .. ")") or "")
                         end
                     end
-                    if src == "nowplaying" and state.online and state.hasSong then
+                    if state.online and state.hasSong then
                         local p = getJson(HOST .. "/api/query/progress")
                         if p and tonumber(p.progress) then
                             state.posMs = tonumber(p.progress)
@@ -559,7 +370,7 @@ do -- MUS
                         end
                     end
                     tick += 1
-                    if src == "nowplaying" then task.wait(state.online and 0.33 or 2) else task.wait(POLL_SECONDS[src] or 3) end
+                    task.wait(state.online and 0.33 or 2)
                 else
                     task.wait(1)
                 end
@@ -877,31 +688,14 @@ do -- MUS
         local UserInputService = game:GetService("UserInputService")
         local ISL_W, ISL_H = 300, 150
         local PILL_W, PILL_H = 210, 38
-        --  Last.fm cannot be controlled; Spotify needs Premium for these calls
-        local function canControl()
-            return state.source ~= "lastfm"
-        end
         local function control(cmd)
-            if type(httpRequest) ~= "function" or not canControl() then return end
-            local source, wasPaused = state.source, state.paused
+            if type(httpRequest) ~= "function" then return end
             if cmd == "toggle" then
                 state.posMs, state.posAt = positionMs(0), os.clock()
                 state.paused = not state.paused
             end
             task.spawn(function()
-                if source == "spotify" then
-                    local token = genv("KiciaSpotifyToken")
-                    if not token then return end
-                    local method, path = "POST", nil
-                    if cmd == "toggle" then method, path = "PUT", wasPaused and "play" or "pause"
-                    elseif cmd == "next" then path = "next"
-                    elseif cmd == "prev" then path = "previous" end
-                    if path then
-                        pcall(httpRequest, { Url = "https://api.spotify.com/v1/me/player/" .. path, Method = method, Headers = { Authorization = "Bearer " .. token }, Body = "" })
-                    end
-                else
-                    pcall(httpRequest, { Url = HOST .. "/api/control?cmd=" .. cmd, Method = "GET", Headers = { ["X-NowPlaying"] = "1" } })
-                end
+                pcall(httpRequest, { Url = HOST .. "/api/control?cmd=" .. cmd, Method = "GET", Headers = { ["X-NowPlaying"] = "1" } })
             end)
         end
         local islandFrame = create("Frame", {
@@ -1105,18 +899,6 @@ do -- MUS
         if K.M3HudSkin ~= nil then K.M3HudSkin.register(skin) end
 
         local islandOpen, expandUntil, lastKey, lastPaused = 0, 0, "", true
-        --  a tap (or a click) on the island opens it for a while, or closes it when it is open; the buttons are left alone.
-        --  This is how it opens on a phone, where there is no mouse to hover with.
-        islandFrame.InputBegan:Connect(function(input)
-            local kind = input.UserInputType
-            if kind ~= Enum.UserInputType.Touch and kind ~= Enum.UserInputType.MouseButton1 then return end
-            local x, y = input.Position.X, input.Position.Y
-            for _, b in iButtons do
-                local bp, bs = b.AbsolutePosition, b.AbsoluteSize
-                if b.Active and x >= bp.X and x <= bp.X + bs.X and y >= bp.Y and y <= bp.Y + bs.Y then return end
-            end
-            expandUntil = (islandOpen > 0.5) and 0 or (os.clock() + 8)
-        end)
         local function lerp(a, b, t) return a + (b - a) * t end
         local function updateIsland(s, show, accent, dt)
             put(islandFrame, "Visible", show)
@@ -1127,12 +909,9 @@ do -- MUS
                 expandUntil = now + 4
             end
             --  mouse over the island (the pill or the card)
-            local hover = false
-            if UserInputService.MouseEnabled then
-                local m = UserInputService:GetMouseLocation()
-                local p, z = islandFrame.AbsolutePosition, islandFrame.AbsoluteSize
-                hover = m.X >= p.X and m.X <= p.X + z.X and m.Y >= p.Y and m.Y <= p.Y + z.Y
-            end
+            local m = UserInputService:GetMouseLocation()
+            local p, z = islandFrame.AbsolutePosition, islandFrame.AbsoluteSize
+            local hover = m.X >= p.X and m.X <= p.X + z.X and m.Y >= p.Y and m.Y <= p.Y + z.Y
             local want = (hover or K.MenuOpen == true or now < expandUntil) and state.hasSong and 1 or 0
             islandOpen += (want - islandOpen) * (1 - math.exp(-dt / 0.07))
             local e = islandOpen
@@ -1199,14 +978,13 @@ do -- MUS
 
             iPlay.Text = state.paused and "\226\150\182" or "" -- ▶ (paused) or the drawn bars (playing)
             iPlay.TextSize = 24
-            local controls = canControl()
             for _, b in iButtons do
-                b.TextTransparency = controls and (1 - open) or 1
-                b.Active = controls and open > 0.8
+                b.TextTransparency = 1 - open
+                b.Active = open > 0.8
                 b.TextColor3 = b == iPlay and accent or WHITE
             end
             for _, bar in iPauseBars do
-                bar.Visible = controls and not state.paused and open > 0.02
+                bar.Visible = not state.paused and open > 0.02
                 bar.BackgroundColor3 = accent
                 bar.BackgroundTransparency = 1 - open
             end
