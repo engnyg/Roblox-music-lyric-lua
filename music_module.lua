@@ -1,4 +1,438 @@
 --==========================================================================
+--  Music Lyrics works in two ways:
+--    * on its own: run this file by itself (loadstring(game:HttpGet("<raw address of this file>"))() or paste it into
+--      the executor). It brings its own small settings window (RightShift shows / hides it) and keeps the settings
+--      in the executor's workspace folder: MusicLyrics/config.json.
+--    * inside kh.lua: replace the old Music block with this file. It sees the hub's K / tbl17 and uses the hub's
+--      own menu and settings; the standalone part below is skipped.
+--==========================================================================
+do
+local K, tbl17, KQ = K, tbl17, KQ
+local LPH_NO_VIRTUALIZE = LPH_NO_VIRTUALIZE or function(f) return f end
+local standalone = K == nil or tbl17 == nil
+local openStandaloneMenu = nil
+
+if standalone then
+    local Players = game:GetService("Players")
+    local UserInputService = game:GetService("UserInputService")
+    local HttpService = game:GetService("HttpService")
+    local genv = (getgenv and getgenv()) or _G
+
+    --  one copy at a time: a second run takes the first one down
+    if type(genv.MusicLyricsStandalone) == "table" and type(genv.MusicLyricsStandalone.Unload) == "function" then
+        pcall(genv.MusicLyricsStandalone.Unload)
+    end
+    local cleanups, tracked = {}, {}
+    local unloaded = false
+    local function unload()
+        if unloaded then return end
+        unloaded = true
+        for i = #cleanups, 1, -1 do pcall(cleanups[i]) end
+        for _, conn in tracked do pcall(function() conn:Disconnect() end) end
+        genv.MusicLyricsStandalone = nil
+    end
+    genv.MusicLyricsStandalone = { Unload = unload }
+
+    KQ = genv.MusicLyricsDebug and print or function() end
+
+    --  the few things of the hub this module uses -----------------------------------------------------------------------
+    K = { MenuOpen = false }
+    function K.fn(name)
+        if name == "request" or name == "http_request" then
+            return genv.request or genv.http_request or (syn and syn.request) or request or http_request
+        end
+        local v = genv[name]
+        if v == nil then v = _G[name] end
+        return v
+    end
+    function K.track(conn)
+        tracked[#tracked + 1] = conn
+        return conn
+    end
+    function K.onUnload(fn)
+        cleanups[#cleanups + 1] = fn
+    end
+    function K.Log() end
+    function K.hudParent()
+        local gethui_ = genv.gethui
+        if gethui_ then
+            local ok, h = pcall(gethui_)
+            if ok and h then return h end
+        end
+        local ok, core = pcall(function() return game:GetService("CoreGui") end)
+        if ok and core then return core end
+        return Players.LocalPlayer:WaitForChild("PlayerGui")
+    end
+    --  dragging a HUD panel (the player card): a UIDragDetector, only while the settings window is open (the mouse
+    --  is free then). On release the position goes to onDrop(px, py), in percent of the screen.
+    function K.MakeHudDraggable(root, onDrop)
+        local state = { dragging = false }
+        local ok, detector = pcall(Instance.new, "UIDragDetector")
+        if not ok or detector == nil then return state end
+        detector.DragStyle = Enum.UIDragDetectorDragStyle.TranslatePlane
+        detector.ResponseStyle = Enum.UIDragDetectorResponseStyle.CustomOffset
+        detector.Enabled = false
+        detector.Parent = root
+        local function clamp()
+            local camera = workspace.CurrentCamera
+            if camera == nil then return end
+            local viewport = camera.ViewportSize
+            local pos, size = root.AbsolutePosition, root.AbsoluteSize
+            local dx, dy = 0, 0
+            if pos.X < 0 then dx = -pos.X elseif pos.X + size.X > viewport.X then dx = viewport.X - pos.X - size.X end
+            if pos.Y < 0 then dy = -pos.Y elseif pos.Y + size.Y > viewport.Y then dy = viewport.Y - pos.Y - size.Y end
+            if dx ~= 0 or dy ~= 0 then root.Position = root.Position + UDim2.fromOffset(dx, dy) end
+        end
+        local start
+        K.track(detector.DragStart:Connect(function()
+            start = root.Position
+            state.dragging = true
+        end))
+        K.track(detector.DragContinue:Connect(function()
+            if start == nil then return end
+            local d = detector.DragUDim2
+            root.Position = UDim2.new(start.X.Scale, start.X.Offset + d.X.Offset, start.Y.Scale, start.Y.Offset + d.Y.Offset)
+            clamp()
+        end))
+        K.track(detector.DragEnd:Connect(function()
+            start = nil
+            clamp()
+            local camera = workspace.CurrentCamera
+            if camera ~= nil then
+                local viewport = camera.ViewportSize
+                local p = root.Position
+                local px = math.floor((p.X.Scale * viewport.X + p.X.Offset) / viewport.X * 1000 + 0.5) / 10
+                local py = math.floor((p.Y.Scale * viewport.Y + p.Y.Offset) / viewport.Y * 1000 + 0.5) / 10
+                px, py = math.clamp(px, 0, 100), math.clamp(py, 0, 100)
+                root.Position = UDim2.fromScale(px / 100, py / 100)
+                if onDrop ~= nil then pcall(onDrop, px, py) end
+            end
+            state.dragging = false
+        end))
+        K.track(game:GetService("RunService").Heartbeat:Connect(LPH_NO_VIRTUALIZE(function()
+            local want = K.MenuOpen == true
+            if detector.Enabled ~= want then detector.Enabled = want end
+        end)))
+        return state
+    end
+
+    --  settings: the same table the module reads (config.Data.MusicLyrics), kept in MusicLyrics/config.json ------------
+    local FILE_DIR, FILE = "MusicLyrics", "MusicLyrics/config.json"
+    local defaults = {
+        Enabled = true, Hud = true, HudStyle = "Card", Cover = true, CoverColor = true, Lyrics3D = true,
+        Translation = false, Rainbow = false, Follow = true, Glow = true, NeonGlow = false, WallMount = false,
+        FloorReflection = false, ReflectionStrength = 35, ReflectionHeight = 1.5, NeonLevel = 1.2, LyricsBloom = true,
+        Opacity = 100, BloomLevel = 0.7, BloomThreshold = 0.95, Wiggle = true, WordPop = true, Fallback = true,
+        Spread = 20, Distance = 14, OffsetX = 0, OffsetY = -2.5, Size = 100, Offset = 0, Scale = 100, PosX = 2,
+        PosY = 40, IslandY = 10, OverEnemies = false, EnemyRange = 150, EnemyHeight = 2.5, EnemySize = 100,
+        EnemyGlow = 3, Color = Color3.fromRGB(30, 215, 96),
+    }
+    local data = {}
+    for key, value in defaults do data[key] = value end
+    local isfile_, readfile_, writefile_ = genv.isfile, genv.readfile, genv.writefile
+    local makefolder_, isfolder_ = genv.makefolder, genv.isfolder
+    if isfile_ and readfile_ and isfile_(FILE) then
+        local ok, saved = pcall(function() return HttpService:JSONDecode(readfile_(FILE)) end)
+        if ok and type(saved) == "table" then
+            for key, value in saved do
+                if defaults[key] ~= nil then
+                    if key == "Color" then
+                        if type(value) == "table" then data.Color = Color3.fromRGB(value[1] or 30, value[2] or 215, value[3] or 96) end
+                    elseif type(value) == type(defaults[key]) then
+                        data[key] = value
+                    end
+                end
+            end
+        end
+    end
+    local saveQueued = false
+    local function save()
+        if saveQueued or writefile_ == nil then return end
+        saveQueued = true
+        task.delay(0.6, function()
+            saveQueued = false
+            local out = {}
+            for key, value in data do out[key] = value end
+            local c = data.Color
+            out.Color = { math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5) }
+            pcall(function()
+                if makefolder_ and isfolder_ and not isfolder_(FILE_DIR) then makefolder_(FILE_DIR) end
+                writefile_(FILE, HttpService:JSONEncode(out))
+            end)
+        end)
+    end
+    local config = { Data = { MusicLyrics = data } }
+    function config:Set(path, value)
+        local group = self.Data[path[1]]
+        if type(group) == "table" then
+            group[path[2]] = value
+            save()
+        end
+    end
+    tbl17 = { bG = function() return config end }
+
+    --  the settings window: it gives the module the grid it expects (AddSection / AddToggle / AddSlider /
+    --  AddDropdown / AddColor), so the module's own menu page is built unchanged ------------------------------------------
+    openStandaloneMenu = function()
+        local BG, PANEL, LINE = Color3.fromRGB(20, 20, 26), Color3.fromRGB(32, 32, 40), Color3.fromRGB(58, 58, 70)
+        local TEXT, GREY = Color3.fromRGB(235, 235, 240), Color3.fromRGB(150, 150, 160)
+        local FONT, FONT_BOLD = Enum.Font.GothamMedium, Enum.Font.GothamBold
+        local PALETTE = {
+            Color3.fromRGB(30, 215, 96), Color3.fromRGB(0, 190, 255), Color3.fromRGB(90, 110, 255),
+            Color3.fromRGB(170, 90, 255), Color3.fromRGB(255, 90, 200), Color3.fromRGB(255, 80, 80),
+            Color3.fromRGB(255, 150, 40), Color3.fromRGB(255, 220, 60), Color3.fromRGB(235, 235, 240),
+        }
+        local function create(class, props)
+            local obj = Instance.new(class)
+            local parent
+            for key, value in props do
+                if key == "Parent" then parent = value else obj[key] = value end
+            end
+            obj.Parent = parent
+            return obj
+        end
+        local function accent() return data.Color end
+
+        local gui = create("ScreenGui", {
+            Name = HttpService:GenerateGUID(false), ResetOnSpawn = false, IgnoreGuiInset = true,
+            DisplayOrder = 86, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, Parent = K.hudParent(),
+        })
+        K.onUnload(function() pcall(function() gui:Destroy() end) end)
+        local win = create("Frame", {
+            BackgroundColor3 = BG, BorderSizePixel = 0, Active = true,
+            Position = UDim2.fromOffset(24, 70), Size = UDim2.fromOffset(380, 520), Parent = gui,
+        })
+        create("UICorner", { CornerRadius = UDim.new(0, 8), Parent = win })
+        create("UIStroke", { Color = LINE, Thickness = 1, Parent = win })
+        --  frees the mouse while the window is open (and the hub's HUD panels can be dragged)
+        create("TextButton", { Modal = true, BackgroundTransparency = 1, Text = "", Size = UDim2.fromOffset(0, 0), Parent = win })
+
+        local title = create("TextLabel", {
+            BackgroundTransparency = 1, Position = UDim2.fromOffset(14, 0), Size = UDim2.new(1, -28, 0, 36),
+            Font = FONT_BOLD, Text = "Music Lyrics", TextSize = 16, TextColor3 = TEXT,
+            TextXAlignment = Enum.TextXAlignment.Left, Active = true, Parent = win,
+        })
+        create("TextLabel", {
+            BackgroundTransparency = 1, Position = UDim2.fromOffset(14, 0), Size = UDim2.new(1, -28, 0, 36),
+            Font = FONT, Text = "RightShift: show / hide", TextSize = 11, TextColor3 = GREY,
+            TextXAlignment = Enum.TextXAlignment.Right, Parent = win,
+        })
+        --  move the window by its title
+        local dragging, dragStart, winStart = false, nil, nil
+        K.track(title.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                dragging, dragStart, winStart = true, input.Position, win.Position
+            end
+        end))
+        K.track(UserInputService.InputChanged:Connect(function(input)
+            if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+                local d = input.Position - dragStart
+                win.Position = UDim2.new(winStart.X.Scale, winStart.X.Offset + d.X, winStart.Y.Scale, winStart.Y.Offset + d.Y)
+            end
+        end))
+        K.track(UserInputService.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                dragging = false
+            end
+        end))
+
+        local scroll = create("ScrollingFrame", {
+            BackgroundTransparency = 1, BorderSizePixel = 0, Position = UDim2.fromOffset(8, 38), Size = UDim2.new(1, -16, 1, -80),
+            CanvasSize = UDim2.fromOffset(0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 4,
+            ScrollBarImageColor3 = LINE, Parent = win,
+        })
+        create("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder, Parent = scroll })
+        create("UIPadding", { PaddingRight = UDim.new(0, 6), Parent = scroll })
+        local footer = create("TextLabel", {
+            BackgroundTransparency = 1, Position = UDim2.new(0, 14, 1, -40), Size = UDim2.new(1, -28, 0, 34),
+            Font = FONT, Text = "", TextSize = 11, TextColor3 = GREY, TextWrapped = true,
+            TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Parent = win,
+        })
+
+        local order = 0
+        local function nextOrder()
+            order += 1
+            return order
+        end
+        local function newRow(height, info)
+            local r = create("Frame", {
+                BackgroundColor3 = PANEL, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, height),
+                LayoutOrder = nextOrder(), Parent = scroll,
+            })
+            create("UICorner", { CornerRadius = UDim.new(0, 6), Parent = r })
+            if info and info.Tooltip then
+                r.MouseEnter:Connect(function() footer.Text = info.Tooltip end)
+                r.MouseLeave:Connect(function() if footer.Text == info.Tooltip then footer.Text = "" end end)
+            end
+            return r
+        end
+        local function rowLabel(r, text, width)
+            return create("TextLabel", {
+                BackgroundTransparency = 1, Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, width or -70, 1, 0),
+                Font = FONT, Text = text or "", TextSize = 13, TextColor3 = TEXT, TextTruncate = Enum.TextTruncate.AtEnd,
+                TextXAlignment = Enum.TextXAlignment.Left, Parent = r,
+            })
+        end
+        local function cfgGet(c) return data[c[2]] end
+        local function cfgSet(c, v) config:Set(c, v) end
+        local function isClick(input)
+            return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
+        end
+
+        local grid = {}
+        function grid:AddSection(info)
+            create("TextLabel", {
+                BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 26), Font = FONT_BOLD,
+                Text = string.upper(info.Title or ""), TextSize = 12, TextColor3 = accent(),
+                TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = nextOrder(), Parent = scroll,
+            })
+            local section = {}
+
+            function section:AddToggle(opt)
+                local r = newRow(34, opt)
+                rowLabel(r, opt.Label, -110)
+                local track = create("Frame", {
+                    BackgroundColor3 = LINE, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5),
+                    Position = UDim2.new(1, -12, 0.5, 0), Size = UDim2.fromOffset(38, 20), Parent = r,
+                })
+                create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = track })
+                local knob = create("Frame", {
+                    BackgroundColor3 = TEXT, BorderSizePixel = 0, AnchorPoint = Vector2.new(0, 0.5),
+                    Position = UDim2.fromOffset(3, 10), Size = UDim2.fromOffset(14, 14), Parent = track,
+                })
+                create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = knob })
+                local function refresh()
+                    local on = cfgGet(opt.Config) == true
+                    track.BackgroundColor3 = on and accent() or LINE
+                    knob.Position = UDim2.fromOffset(on and 21 or 3, 10)
+                end
+                refresh()
+                local hit = create("TextButton", { BackgroundTransparency = 1, Text = "", Size = UDim2.fromScale(1, 1), ZIndex = 1, Parent = r })
+                hit.MouseButton1Click:Connect(function()
+                    cfgSet(opt.Config, not (cfgGet(opt.Config) == true))
+                    refresh()
+                end)
+                return { Row = r }
+            end
+
+            function section:AddColor(opt)
+                local r = opt.Row or newRow(34, opt)
+                local swatch = create("TextButton", {
+                    BackgroundColor3 = accent(), BorderSizePixel = 0, Text = "", AutoButtonColor = false,
+                    AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -60, 0.5, 0), Size = UDim2.fromOffset(22, 22),
+                    ZIndex = 3, Parent = r,
+                })
+                create("UICorner", { CornerRadius = UDim.new(0, 5), Parent = swatch })
+                swatch.MouseButton1Click:Connect(function()
+                    local current, index = cfgGet(opt.Config), 0
+                    for i, c in PALETTE do
+                        if math.abs(c.R - current.R) + math.abs(c.G - current.G) + math.abs(c.B - current.B) < 0.02 then index = i end
+                    end
+                    local nextColor = PALETTE[index % #PALETTE + 1]
+                    cfgSet(opt.Config, nextColor)
+                    swatch.BackgroundColor3 = nextColor
+                end)
+                return { Row = r }
+            end
+
+            function section:AddSlider(opt)
+                local r = newRow(48, opt)
+                local min, max, step = opt.Min or 0, opt.Max or 100, opt.Step or 1
+                rowLabel(r, opt.Label, -100).Position = UDim2.fromOffset(12, 4)
+                local valueLabel = create("TextLabel", {
+                    BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 4),
+                    Size = UDim2.fromOffset(80, 20), Font = FONT_BOLD, Text = "", TextSize = 12, TextColor3 = TEXT,
+                    TextXAlignment = Enum.TextXAlignment.Right, Parent = r,
+                })
+                local bar = create("Frame", {
+                    BackgroundColor3 = LINE, BorderSizePixel = 0, Position = UDim2.new(0, 12, 0, 32), Size = UDim2.new(1, -24, 0, 6), Parent = r,
+                })
+                create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = bar })
+                local fill = create("Frame", { BackgroundColor3 = accent(), BorderSizePixel = 0, Size = UDim2.fromScale(0, 1), Parent = bar })
+                create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = fill })
+                local function show(v)
+                    local alpha = max > min and math.clamp((v - min) / (max - min), 0, 1) or 0
+                    fill.Size = UDim2.fromScale(alpha, 1)
+                    fill.BackgroundColor3 = accent()
+                    valueLabel.Text = step >= 1 and string.format("%d", math.floor(v + 0.5))
+                        or (step >= 0.1 and string.format("%.1f", v) or string.format("%.2f", v))
+                end
+                show(tonumber(cfgGet(opt.Config)) or min)
+                local hit = create("TextButton", {
+                    BackgroundTransparency = 1, Text = "", Position = UDim2.new(0, 6, 0, 24), Size = UDim2.new(1, -12, 0, 22), Parent = r,
+                })
+                local function setFromX(x)
+                    local w = bar.AbsoluteSize.X
+                    if w <= 0 then return end
+                    local alpha = math.clamp((x - bar.AbsolutePosition.X) / w, 0, 1)
+                    local v = min + alpha * (max - min)
+                    v = math.clamp(math.floor(v / step + 0.5) * step, min, max)
+                    v = tonumber(string.format("%.4f", v)) or v
+                    cfgSet(opt.Config, v)
+                    show(v)
+                end
+                local active = false
+                K.track(hit.InputBegan:Connect(function(input)
+                    if isClick(input) then
+                        active = true
+                        setFromX(input.Position.X)
+                    end
+                end))
+                K.track(UserInputService.InputChanged:Connect(function(input)
+                    if active and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+                        setFromX(input.Position.X)
+                    end
+                end))
+                K.track(UserInputService.InputEnded:Connect(function(input)
+                    if isClick(input) then active = false end
+                end))
+                return { Row = r }
+            end
+
+            function section:AddDropdown(opt)
+                local r = newRow(34, opt)
+                rowLabel(r, opt.Label, -140)
+                local options = opt.Options or {}
+                local button = create("TextButton", {
+                    BackgroundColor3 = LINE, BorderSizePixel = 0, AutoButtonColor = false, AnchorPoint = Vector2.new(1, 0.5),
+                    Position = UDim2.new(1, -10, 0.5, 0), Size = UDim2.fromOffset(110, 24), Font = FONT_BOLD,
+                    Text = tostring(cfgGet(opt.Config) or options[1] or ""), TextSize = 12, TextColor3 = TEXT, Parent = r,
+                })
+                create("UICorner", { CornerRadius = UDim.new(0, 5), Parent = button })
+                button.MouseButton1Click:Connect(function()
+                    local index = 0
+                    for i, o in options do
+                        if o == cfgGet(opt.Config) then index = i end
+                    end
+                    local nextOption = options[index % #options + 1]
+                    cfgSet(opt.Config, nextOption)
+                    button.Text = tostring(nextOption)
+                end)
+                return { Row = r }
+            end
+
+            return section
+        end
+
+        local function setOpen(open)
+            K.MenuOpen = open
+            gui.Enabled = open
+        end
+        K.track(UserInputService.InputBegan:Connect(function(input)
+            if input.KeyCode == Enum.KeyCode.RightShift and UserInputService:GetFocusedTextBox() == nil then
+                setOpen(not K.MenuOpen)
+            end
+        end))
+        local ok, err = pcall(K.BuildMusicPage, grid)
+        if not ok then
+            warn("[Music Lyrics] the settings window could not be built: " .. tostring(err))
+        end
+        footer.Text = "Settings are saved in MusicLyrics/config.json"
+        setOpen(true)
+    end
+end
+
+--==========================================================================
 --  Music Lyrics: a "now playing" HUD and 3D lyrics floating in the world.
 --
 --  The song comes from the Now Playing program (NowPlaying.exe next to this script, or the original
@@ -1899,3 +2333,5 @@ task.defer(function()
     local ok, err = pcall(K.StartMusic)
     if not ok then KQ("[Kicia Music] could not start: " .. tostring(err)) end
 end)
+if openStandaloneMenu ~= nil then openStandaloneMenu() end
+end

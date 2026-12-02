@@ -6,7 +6,7 @@ Spotify 正在播放 + 3D 歌詞，做成 kh.lua 的「Visuals > Music」頁面�
 
 | 檔案 | 說明 |
 |---|---|
-| `music_module.lua` | Music 模組本身，給**已經整合過這個模組的 kh.lua**：直接取代 kh.lua 裡舊的 Music 區塊（從 `--  Music Lyrics:` 開頭的註解框，到 `pcall(K.StartMusic)` 那段 `task.defer`）。後來新增、舊 kh.lua 沒有預設值的設定項，模組自己會補上 |
+| `music_module.lua` | Music 模組本身，**可以獨立執行**，不需要 kh.lua（見下方「獨立使用」）；放進 kh.lua 時則直接取代舊的 Music 區塊，改用 hub 自己的選單與設定 |
 | `friendswine_module.lua` | Friendswine 娃娃效果（移植自 NeoRaven 的 friendswine / JellyAnimation），獨立的 Visuals 頁面，同樣插在 `K.Mark("before main (j1)")` 之前 |
 | `config_defaults.lua` | 第一次整合時用的 `tbl19.MusicLyrics`、`tbl19.Friendswine` 預設值（已整合 Music 的 kh.lua 不用貼 MusicLyrics；Friendswine 要整合才需要） |
 | `NowPlaying/` | C# 小程式原始碼：讀取 Windows 媒體工作階段 (SMTC)，在 `127.0.0.1:9863` 提供介面，取代 Now Playing |
@@ -21,8 +21,26 @@ Spotify 正在播放 + 3D 歌詞，做成 kh.lua 的「Visuals > Music」頁面�
    ```
 
 2. 執行 `publish\NowPlaying.exe`（參數：`--port 9863`、`--prefer Spotify`、`--no-lyrics`、`--hide`）。
-3. 已整合過 Music 的 kh.lua：用 `music_module.lua` 整段取代舊的 Music 區塊即可，預設值與分頁註冊都已經在 kh.lua 裡。第一次整合：把 `config_defaults.lua` 的預設值貼進 hub 的預設設定表，把模組插在 `K.Mark("before main (j1)")` 之前，並在 Visuals 的分頁註冊處呼叫 `K.BuildMusicPage(...)`。要 Friendswine 的話同樣處理 `friendswine_module.lua`，並呼叫 `K.BuildFriendswinePage(...)`。
+3. 獨立使用：執行 `music_module.lua` 就好，不需要 kh.lua（見下方「獨立使用」）。
+   已整合過 Music 的 kh.lua：用 `music_module.lua` 整段取代舊的 Music 區塊即可，預設值與分頁註冊都已經在 kh.lua 裡。第一次整合：把 `config_defaults.lua` 的預設值貼進 hub 的預設設定表，把模組插在 `K.Mark("before main (j1)")` 之前，並在 Visuals 的分頁註冊處呼叫 `K.BuildMusicPage(...)`。要 Friendswine 的話同樣處理 `friendswine_module.lua`，並呼叫 `K.BuildFriendswinePage(...)`。
 4. 之後在遊戲內到 Visuals > Music 開啟 Music Lyrics。
+
+## 獨立使用
+
+不需要 kh.lua，也不需要 hub 的任何東西：
+
+```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/engnyg/Roblox-music-lyric-lua/main/music_module.lua"))()
+```
+
+（或把檔案放進執行器的 workspace，用 `loadstring(readfile("music_module.lua"))()`。）
+
+- 先執行 NowPlaying.exe，再播放歌曲。
+- 執行後左上角會出現一個設定視窗，所有選項（播放器卡片 / 音樂島、封面、3D 歌詞、發光、地板反射、霓虹、多來源歌詞等）都在裡面；**RightShift 顯示 / 隱藏**，標題列可拖曳。視窗開著時滑鼠會解鎖，播放器卡片也能拖曳位置。
+- 設定自動存在 workspace 的 `MusicLyrics/config.json`，下次執行會讀回來。
+- 再執行一次會先把上一份關掉；`getgenv().MusicLyricsStandalone.Unload()` 可以完全移除。
+- `getgenv().MusicLyricsDebug = true`（執行前設定）可以看到錯誤輸出。
+- 獨立執行時沒有 hub 的 Material 3 皮膚（波浪進度條改用一般進度條），其他功能一樣。
 
 ## NowPlaying 介面
 
