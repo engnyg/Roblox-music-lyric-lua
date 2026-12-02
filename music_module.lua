@@ -21,8 +21,27 @@
 --  Settings: config.Data.MusicLyrics, menu: Visuals > Player ESP > Music Lyrics.
 --==========================================================================
 do -- MUS
+    --  This file replaces the Music block of a kh.lua that already has the module in it. Settings added since the
+    --  first version have no default there, so they are filled in here (only the ones that are missing; the saved
+    --  values and the other defaults are left alone). Runs before the menu is built and again when the player starts.
+    local function ensureDefaults()
+        pcall(function()
+            local data = tbl17.bG().Data
+            local group = data ~= nil and data.MusicLyrics or nil
+            if type(group) ~= "table" then return end
+            for key, value in {
+                Opacity = 100, FloorReflection = false, ReflectionStrength = 35, ReflectionHeight = 1.5,
+                OverEnemies = false, EnemyRange = 150, EnemyHeight = 2.5, EnemySize = 100, EnemyGlow = 3,
+            } do
+                if group[key] == nil then group[key] = value end
+            end
+        end)
+    end
+    ensureDefaults()
+
     --  The menu page (Visuals > Music): K.BuildMusicPage(grid) is called where the Visuals pages are created.
     K.BuildMusicPage = function(grid)
+        ensureDefaults()
         local function M(...) return { "MusicLyrics", ... } end
 
         local player = grid:AddSection({ Title = "Music Player", Side = "left" })
@@ -77,6 +96,7 @@ do -- MUS
     K.StartMusic = function()
         if started then return end
         started = true
+        ensureDefaults()
 
         local RunService = game:GetService("RunService")
         local HttpService = game:GetService("HttpService")

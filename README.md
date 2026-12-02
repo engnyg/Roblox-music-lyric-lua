@@ -6,9 +6,9 @@ Spotify 正在播放 + 3D 歌詞，做成 kh.lua 的「Visuals > Music」頁面�
 
 | 檔案 | 說明 |
 |---|---|
-| `music_module.lua` | Music 模組本身（插在 `K.Mark("before main (j1)")` 之前，並需要 `tbl19.MusicLyrics` 預設值與選單頁） |
+| `music_module.lua` | Music 模組本身，給**已經整合過這個模組的 kh.lua**：直接取代 kh.lua 裡舊的 Music 區塊（從 `--  Music Lyrics:` 開頭的註解框，到 `pcall(K.StartMusic)` 那段 `task.defer`）。後來新增、舊 kh.lua 沒有預設值的設定項，模組自己會補上 |
 | `friendswine_module.lua` | Friendswine 娃娃效果（移植自 NeoRaven 的 friendswine / JellyAnimation），獨立的 Visuals 頁面，同樣插在 `K.Mark("before main (j1)")` 之前 |
-| `config_defaults.lua` | 兩個模組需要的 `tbl19.MusicLyrics`、`tbl19.Friendswine` 預設值，貼進 hub 的預設設定表 |
+| `config_defaults.lua` | 第一次整合時用的 `tbl19.MusicLyrics`、`tbl19.Friendswine` 預設值（已整合 Music 的 kh.lua 不用貼 MusicLyrics；Friendswine 要整合才需要） |
 | `NowPlaying/` | C# 小程式原始碼：讀取 Windows 媒體工作階段 (SMTC)，在 `127.0.0.1:9863` 提供介面，取代 Now Playing |
 
 ## 使用
@@ -21,7 +21,7 @@ Spotify 正在播放 + 3D 歌詞，做成 kh.lua 的「Visuals > Music」頁面�
    ```
 
 2. 執行 `publish\NowPlaying.exe`（參數：`--port 9863`、`--prefer Spotify`、`--no-lyrics`、`--hide`）。
-3. 把 `config_defaults.lua` 的預設值貼進 hub 的預設設定表，再把 `music_module.lua`（要的話也加 `friendswine_module.lua`）放進 kh.lua，並在 Visuals 的分頁註冊處呼叫 `K.BuildMusicPage(...)`（和 `K.BuildFriendswinePage(...)`）。
+3. 已整合過 Music 的 kh.lua：用 `music_module.lua` 整段取代舊的 Music 區塊即可，預設值與分頁註冊都已經在 kh.lua 裡。第一次整合：把 `config_defaults.lua` 的預設值貼進 hub 的預設設定表，把模組插在 `K.Mark("before main (j1)")` 之前，並在 Visuals 的分頁註冊處呼叫 `K.BuildMusicPage(...)`。要 Friendswine 的話同樣處理 `friendswine_module.lua`，並呼叫 `K.BuildFriendswinePage(...)`。
 4. 之後在遊戲內到 Visuals > Music 開啟 Music Lyrics。
 
 ## NowPlaying 介面
