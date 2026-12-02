@@ -1,0 +1,60 @@
+--  Default settings the modules need. Paste these into the hub's default configuration table (tbl19)
+--  next to the other groups (before `return (table.freeze(tbl19))`).
+
+assert(tbl19.MusicLyrics == nil, "Duplicate default configuration key 'MusicLyrics'")
+tbl19.MusicLyrics = {
+Enabled = false,
+Hud = true,
+HudStyle = "Card",
+Cover = true,
+CoverColor = true,
+Lyrics3D = true,
+Translation = false,
+Rainbow = false,
+Follow = true,
+Glow = true,
+NeonGlow = false,
+WallMount = false,
+FloorReflection = false,
+ReflectionStrength = 35,
+ReflectionHeight = 1.5,
+NeonLevel = 1.2,
+LyricsBloom = true,
+Opacity = 100,
+BloomLevel = 0.7,
+BloomThreshold = 0.95,
+Wiggle = true,
+WordPop = true,
+Fallback = true,
+Spread = 20,
+Distance = 14,
+OffsetX = 0,
+OffsetY = -2.5,
+Size = 100,
+Offset = 0,
+Scale = 100,
+PosX = 2,
+PosY = 40,
+IslandY = 10,
+OverEnemies = false,
+EnemyRange = 150,
+EnemyHeight = 2.5,
+EnemySize = 100,
+EnemyGlow = 3,
+Color = Color3.fromRGB(30, 215, 96),
+}
+
+--  Friendswine (the "friends wine" doll effect of NeoRaven: players squash, widen and spin to the doll's bounce)
+assert(tbl19.Friendswine == nil, "Duplicate default configuration key 'Friendswine'")
+tbl19.Friendswine = {
+Enabled = false,
+Compression = 50,
+Width = 40,
+RotateSpeed = 1,
+Range = 80,
+Players = true,
+Mobs = true,
+Self = false,
+Music = false,
+Volume = 50,
+}
